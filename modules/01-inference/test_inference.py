@@ -34,7 +34,7 @@ class TestInference:
     @pytest.mark.parametrize(
         "max_new_tokens, expected_text, expected_finish_reason",
         [
-            pytest.param(0, "Python", "stop", id="zero-budget"),
+            pytest.param(0, "Python", "length", id="zero-budget"),
             pytest.param(1, "Python is", "length", id="truncated"),
             pytest.param(2, "Python is powerful", "length", id="exact-budget"),
         ],

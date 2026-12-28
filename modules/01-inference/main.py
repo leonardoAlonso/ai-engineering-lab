@@ -109,7 +109,6 @@ def generate(
 
 def main():
     print(generate("Python"))
-    print(generate(""))
 
 
 if __name__ == "__main__":
