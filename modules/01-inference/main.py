@@ -76,7 +76,7 @@ def generate(
     if max_new_tokens == 0:
         return GenerationResult(
         text=prompt,
-        finish_reason="stop",
+        finish_reason="length",
         generated_tokens=0,
         latency_ms=(time.perf_counter() - start) * 1000
     )

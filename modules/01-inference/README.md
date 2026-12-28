@@ -4,12 +4,22 @@ This lab implements a text generation loop with a fixed table of next-token prob
 
 ## How generation works
 
-1. `predict_next_token()` looks up possible continuations for the current token in `TRANSITIONS`.
+1. `predict_next_token()` looks up possible continuations for the current token in `TRANSITIONS`. To generate a continuation, use a prompt that exactly matches a token in the table.
 2. `select_next_token()` picks the candidate with the highest probability. This is greedy decoding.
-3. `generate()` repeats the lookup and selection until it reaches `<EOS>`, the end-of-sequence marker. The prompt must be a single token listed in `TRANSITIONS`.
+3. `generate()` repeats the lookup and selection until it selects `<EOS>` (the end-of-sequence marker) or reaches `max_new_tokens`. The default budget is 10.
 
-For the prompt `Python`, the loop picks `is`, then `powerful`, then `<EOS>`. The returned text is `Python is powerful`. The token count includes the end-of-sequence marker, which is omitted from the returned text. The current implementation stops at `<EOS>` even when `max_new_tokens` is set, and `latency_ms` is fixed at `0`.
+`GenerationResult` includes the prompt and continuation in `text`, the number of appended tokens in `generated_tokens`, and the elapsed generation time in milliseconds in `latency_ms`. The prompt and a selected `<EOS>` do not count toward the budget. The selected `<EOS>` is omitted from the text.
 
+For the prompt `Python`, the budget determines when generation stops.
+
+| `max_new_tokens` | `text` | `generated_tokens` | `finish_reason` |
+| --- | --- | ---: | --- |
+| 0 | `Python` | 0 | `length` |
+| 1 | `Python is` | 1 | `length` |
+| 2 | `Python is powerful` | 2 | `length` |
+| 3 or more | `Python is powerful` | 2 | `stop` |
+
+Reaching the budget returns `length` immediately. With a budget of 2, the loop returns after appending `powerful`, before looking up its `<EOS>` transition. Empty or space-only prompts and negative budgets raise `ValueError`.
 
 ## Run the example
 
@@ -18,14 +28,16 @@ The module uses Python 3.9, as specified in [`.python-version`](.python-version)
 ```bash
 cd modules/01-inference
 uv sync --locked
-uv run python main.py
+uv run python -c 'from main import generate; result = generate("Python"); print(result.text, result.generated_tokens, result.finish_reason)'
 ```
 
-The script prints this result.
+The example prints the text, generated token count, and finish reason.
 
 ```text
-GenerationResult(text='Python is powerful', generated_tokens=3, latency_ms=0, finish_reason='stop')
+Python is powerful 2 stop
 ```
+
+Running `python main.py` also calls `generate("")` after the successful example, which raises `ValueError`.
 
 ## Run the tests
 
@@ -35,4 +47,4 @@ Run the test suite from this module's directory.
 uv run pytest
 ```
 
-[`main.py`](main.py) contains the transition table and generation loop. [`test_inference.py`](test_inference.py) checks the candidates returned for `Python` and the selection of the highest-probability token.
+[`main.py`](main.py) contains the transition table and generation loop. [`test_inference.py`](test_inference.py) covers candidate lookup, greedy selection, end-of-sequence handling, token budgets, and invalid inputs. The zero-budget case currently fails because it expects `stop`, while `generate()` returns `length`.
