@@ -1,0 +1,24 @@
+[project]
+name = "02-agent-context-manager"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Leonardo Alonso", email = "leonardoalonsososa@gmail.com" }
+]
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.uv.build-backend]
+module-name = "_02_agent_context_manager"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.19.1",
+    "pytest>=8.4.2",
+    "ruff>=0.17.8",
+]
