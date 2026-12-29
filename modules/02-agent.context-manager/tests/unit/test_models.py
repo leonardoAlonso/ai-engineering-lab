@@ -48,7 +48,7 @@ def test_max_output_capabilities(inp, expectation):
     "inp,expectation",
     [
         ((16_600, 1_000), does_not_raise()),
-        ((16_600, 16_600), pytest.raises(ValueError)),
+        ((16_600, 16_600), does_not_raise()),
         ((16_600, 17_000), pytest.raises(ValueError)),
     ],
 )
@@ -70,22 +70,25 @@ def test_max_output_is_not_context_window_capabilities(inp, expectation):
 @pytest.mark.parametrize(
     "inp,expectation",
     [
-        (("gpt", "sol"), does_not_raise()),
-        (("", "sol"), pytest.raises(ValueError)),
-        (("gpt", ""), pytest.raises(ValueError)),
-        (("  ", "sol"), pytest.raises(ValueError)),
-        (("gpt", "\t"), pytest.raises(ValueError)),
-        (("", ""), pytest.raises(ValueError)),
-        ((None, ""), pytest.raises(ValueError)),
-        (("", None), pytest.raises(ValueError)),
-        ((None, "sol"), pytest.raises(ValueError)),
-        (("gpt", None), pytest.raises(ValueError)),
+        (("gpt", "sol", "tokenizer"), does_not_raise()),
+        (("", "sol", "tokenizer"), pytest.raises(ValueError)),
+        (("gpt", "", "tokenizer"), pytest.raises(ValueError)),
+        (("gpt", "sol", ""), pytest.raises(ValueError)),
+        (("  ", "sol", "tokenizer"), pytest.raises(ValueError)),
+        (("gpt", "\t", "tokenizer"), pytest.raises(ValueError)),
+        (("gpt", "sol", "  "), pytest.raises(ValueError)),
+        (("gpt", "sol", "\t"), pytest.raises(ValueError)),
+        (("", "sol", ""), pytest.raises(ValueError)),
+        (("", "", "tokenizer"), pytest.raises(ValueError)),
+        ((None, "", "tokenizer"), pytest.raises(ValueError)),
+        (("", None, "tokenizer"), pytest.raises(ValueError)),
+        ((None, "sol", "tokenizer"), pytest.raises(ValueError)),
+        (("gpt", None, "tokenizer"), pytest.raises(ValueError)),
+        (("gpt", "sol", None), pytest.raises(ValueError)),
     ],
 )
 def test_identifiers_capabilities(inp, expectation):
-
-    provider = inp[0]
-    model = inp[1]
+    provider, model, tokenizer_id = inp
 
     with expectation:
         ModelCapabilities(
@@ -93,7 +96,7 @@ def test_identifiers_capabilities(inp, expectation):
             model_id=model,
             context_window=16_600,
             max_output_tokens=1_000,
-            tokenizer_id="test_tokenizer",
+            tokenizer_id=tokenizer_id,
         )
 
 
@@ -126,6 +129,15 @@ def test_equal_capabilities():
     )
 
     assert c == d
+
+
+def test_equal_capabilities_have_the_same_hash():
+    original = ModelCapabilities("gpt", "sol", 16_600, 1_000, "test_tokenizer")
+    copy = dataclasses.replace(original)
+
+    assert original == copy
+    assert hash(original) == hash(copy)
+    assert len({original, copy}) == 1
 
 
 @pytest.mark.parametrize(

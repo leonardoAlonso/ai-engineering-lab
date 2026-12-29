@@ -1,15 +1,15 @@
 from dataclasses import dataclass
 
 
-def is_set(value: str) -> bool:
+def is_set(value: str | None) -> bool:
     return value is not None and value.strip() != ""
 
 
-def is_bigger_than_zero(value: int) -> bool:
+def is_bigger_than_zero(value: int | None) -> bool:
     return value is not None and value > 0
 
 
-@dataclass(frozen=True)  # capabilities are inmutable
+@dataclass(frozen=True)  # capabilities are immutable
 class ModelCapabilities:
     provider: str
     model_id: str
@@ -27,23 +27,15 @@ class ModelCapabilities:
             raise ValueError("Max output tokens must be bigger than 0")
 
         # output is not bigger than context_window # RF-04
-        if self.max_output_tokens >= self.context_window:
-            raise ValueError("max_output_tokens can not be biiger than context_window")
+        if self.max_output_tokens > self.context_window:
+            raise ValueError("max_output_tokens can not be bigger than context_window")
 
         # non empty values on identifiers RF-05
-        if not is_set(self.provider) or not is_set(self.model_id):
+        if (
+            not is_set(self.provider)
+            or not is_set(self.model_id)
+            or not is_set(self.tokenizer_id)
+        ):
             raise ValueError(
-                f"All identifiers must be set, current data: provider: {self.provider} model_id: {self.model_id}"
+                f"All identifiers must be set, current data: provider: {self.provider} model_id: {self.model_id} tokenizer_id: {self.tokenizer_id}"
             )
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, ModelCapabilities):
-            return NotImplemented
-
-        return (
-            self.provider == other.provider
-            and self.model_id == other.model_id
-            and self.max_output_tokens == other.max_output_tokens
-            and self.context_window == other.context_window
-            and self.tokenizer_id == other.tokenizer_id
-        )
