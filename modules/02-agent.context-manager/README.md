@@ -28,7 +28,7 @@ For example, if the context window holds 16,500 tokens and the agent reserves 1,
 
 ### Validation rules
 
-When you create a `ModelCapabilities` instance, `__post_init__` raises `ValueError` if any of these rules fail.
+When you create a `ModelCapabilities` instance, `__post_init__` raises `InvalidModelCapabilitiesError` if any of these rules fail.
 
 - `provider`, `model_id`, and `tokenizer_id` must each contain at least one non-whitespace character. The model rejects `None`, empty strings, and strings containing only spaces or tabs.
 - `context_window` and `max_output_tokens` must both be positive.
@@ -81,13 +81,11 @@ assert replace(budget, safety_margin=200).max_input_tokens == 16_299
 
 ### Validation rules
 
-The constructor raises `ValueError` if any of these rules fail.
+The constructor raises `InvalidContextBudgetError` if any of these rules fail.
 
 - Reserve at least one output token and at most `model.max_output_tokens`.
 - Set the safety margin to zero or more.
-- Keep the reservation plus the safety margin within the context window.
-
-**Zero input tokens is a valid result.** If the reservation and margin exceed the window, construction fails before you can read `max_input_tokens`.
+- Leave **at least one token for input** after subtracting the output reservation and safety margin from the context window.
 
 These examples use the 16,500-token context window from the [unit tests](tests/unit/test_models.py).
 
@@ -98,11 +96,52 @@ These examples use the 16,500-token context window from the [unit tests](tests/u
 | 500 | 200 | 15,800 |
 | 1,000 | 0 | 15,500 |
 | 1,000 | 15,499 | 1 |
-| 1,000 | 15,500 | 0 |
-| 1,000 | 15,501 | `ValueError` |
-| 1,000 | 15,502 | `ValueError` |
+| 1,000 | 15,500 | `InvalidContextBudgetError` |
+| 1,000 | 15,501 | `InvalidContextBudgetError` |
+| 1,000 | 15,502 | `InvalidContextBudgetError` |
 
-### Architectural questions
+## Handling validation errors
+
+The [exception hierarchy](src/_02_agent_context_manager/domain/exceptions.py) lets callers choose how narrowly to handle a failure.
+
+| Catch | When to use it |
+| --- | --- |
+| `InvalidModelCapabilitiesError` | A model identifier or token limit needs correction. |
+| `InvalidContextBudgetError` | A request's output reservation or safety margin needs adjustment. |
+| `ContextValidationError` | Both validation failures share the same recovery logic. |
+| `ContextManagerError` | One handler covers all domain errors, including validation failures. |
+
+Existing `except ValueError` handlers still catch both validation exceptions because `ContextValidationError` inherits from both `ContextManagerError` and `ValueError`. A general `ContextManagerError` falls outside that handler. Place specific handlers before broader ones.
+
+Use `error.code` to decide how to respond and `error.field` to identify the affected field. `str(error)` returns only the explanation stored in `error.message`.
+
+With the `original` model above, reserving 1,000 tokens and setting a 15,500-token margin leaves no room for input. This example handles that specific failure and re-raises any other budget error.
+
+```python
+from _02_agent_context_manager.domain.exceptions import (
+    ErrorCodes,
+    InvalidContextBudgetError,
+)
+
+try:
+    ContextBudget(model=original, reserved_output_tokens=1_000, safety_margin=15_500)
+except InvalidContextBudgetError as error:
+    if error.code is not ErrorCodes.INSUFFICIENT_INPUT_BUDGET:
+        raise
+    assert error.field == "max_input_tokens"
+    print(error)
+```
+
+## Running the tests
+
+Run `uv run pytest` from the module directory to check both suites.
+
+- [Model tests](tests/unit/test_models.py) verify construction, validation boundaries, derived values, immutability, equality, and the code and field reported for each invalid input.
+- [Exception tests](tests/unit/test_exceptions.py) verify that all ten error codes convert to strings and back, that exceptions preserve their details and formatting, and that shared handlers catch the original exception. They also check that a general domain error remains distinct from a validation failure.
+
+## Architectural questions
+
+### ContextBudget
 
 #### 1. Composition vs. inheritance
 
@@ -139,3 +178,70 @@ This bonus question tests your ability to spot inconsistent states in the domain
 Callers could supply a value that contradicts the other fields. For example, a 16,500-token window with 1,000 tokens reserved for output and a 200-token safety margin leaves 15,300 tokens for input. A caller who supplies 15,500 would use up the entire safety margin.
 
 Calculating the property keeps the formula in one place. Whenever the property returns a value, the input limit, output reservation, and safety margin add up to the context window.
+
+### Custom domain exceptions
+
+#### 1. Exception granularity
+
+**Why use one exception per category with structured error codes instead of a separate exception for each invariant?**
+
+The exception type tells callers which part of the domain rejected the input. The code identifies the rule that failed, and the field identifies the affected attribute. A caller can handle all budget errors together or inspect the code when it needs to distinguish between them.
+
+For example, a reservation of zero and a reservation above the model limit both affect `reserved_output_tokens`. The codes `INVALID_RESERVED_OUTPUT_TOKENS` and `RESERVED_OUTPUT_EXCEEDS_MODEL_LIMIT` tell the caller which correction to make.
+
+**When would a more specialized exception be useful?**
+
+A separate exception makes sense when callers need a distinct recovery strategy. For example, a future `TokenCountingError` could let an agent switch to a fallback tokenizer without changing an otherwise valid budget.
+
+#### 2. Backward compatibility
+
+**How can callers catch validation failures through either `ContextManagerError` or `ValueError`?**
+
+`ContextValidationError` inherits from both classes. Its subclasses, `InvalidModelCapabilitiesError` and `InvalidContextBudgetError`, therefore work with existing `except ValueError` handlers and with handlers for the library's domain errors.
+
+**What are the implications of this hierarchy?**
+
+Callers can catch both validation failures through `ContextValidationError` while leaving other domain errors to a broader handler. Python runs the first matching handler, so a caller that can adjust a budget should catch `InvalidContextBudgetError` before `ValueError` or `ContextManagerError`. Otherwise, the broader handler will run first.
+
+#### 3. Error codes vs. messages
+
+**Why should an error code remain stable even when its message changes?**
+
+Callers use codes to make decisions. A code is part of the library's public contract, so changing it can break existing integrations. A message explains the failure to a person and can be rewritten or translated without changing the recovery policy.
+
+**What happens if a caller uses the message to choose a recovery strategy?**
+
+Python still catches the exception by type, but a comparison against the old wording can silently skip the recovery step. Checking `error.code is ErrorCodes.INSUFFICIENT_INPUT_BUDGET` keeps that decision independent of the message.
+
+#### 4. Separation of responsibilities
+
+**Should `InvalidContextBudgetError` know which HTTP status code to return to a client?**
+
+No. The exception describes a violated budget rule. The appropriate response depends on how the application receives the request and who supplied the invalid values.
+
+**Where should that translation happen in a FastAPI application, a worker, or a CLI?**
+
+The application decides whether it can recover. The adapter for each entry point translates that decision into an action.
+
+| Entry point | Adapter responsibility |
+| --- | --- |
+| FastAPI | Choose an HTTP status and format the response body. |
+| Worker | Acknowledge, retry, or route the message to a dead-letter queue. |
+| CLI | Display an explanation and return an exit code. |
+
+#### 5. Error recovery
+
+**Should the agent orchestrator respond the same way to a negative context window and an output reservation above the model limit?**
+
+No. Both failures occur in the domain layer, but the orchestrator needs to change different inputs to recover.
+
+| Situation | Error code | Recovery |
+| --- | --- | --- |
+| A model declares a negative context window. | `INVALID_CONTEXT_WINDOW` | Correct the model configuration or select another valid model. Stop if neither option is available. |
+| An agent reserves more output tokens than the model allows. | `RESERVED_OUTPUT_EXCEEDS_MODEL_LIMIT` | Reduce the reservation if the task permits it, then build a new budget and check that the prompt still fits. |
+
+**When should the orchestrator correct a configuration, recalculate a budget, retry, or stop immediately?**
+
+Correct invalid model limits before calculating a budget. Recalculate when the model, reservation, or safety margin changes. Retrying either validation failure with identical inputs will produce the same result.
+
+A bounded retry can help when the cause is transient, such as a timeout while fetching model limits. If no valid configuration or allocation can satisfy the task, stop the operation and propagate the error so the caller can decide what to change.
