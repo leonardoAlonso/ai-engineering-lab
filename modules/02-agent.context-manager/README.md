@@ -245,3 +245,66 @@ No. Both failures occur in the domain layer, but the orchestrator needs to chang
 Correct invalid model limits before calculating a budget. Recalculate when the model, reservation, or safety margin changes. Retrying either validation failure with identical inputs will produce the same result.
 
 A bounded retry can help when the cause is transient, such as a timeout while fetching model limits. If no valid configuration or allocation can satisfy the task, stop the operation and propagate the error so the caller can decide what to change.
+
+### TokenCounter Abstraction
+
+`TokenCounter` defines how the application requests a token count. Its `count(text, model)` method accepts the input text and a `ModelCapabilities` value and returns an integer. The word and character counters implement this contract, and the tests use a fixed counter to verify that callers can use a different implementation through the same interface.
+
+#### 1. Protocol vs. ABC
+
+**Why use `typing.Protocol` here instead of an abstract base class (ABC)?**
+
+**What are the benefits and limitations of structural typing? When would an ABC be preferable?**
+
+Using a protocol helps keep the architecture loosely coupled. An ABC would require implementations to inherit from it explicitly, which can be useful when stricter type checks are needed.
+
+#### 2. Dependency inversion
+
+Imagine adding five LLM providers, each with a different tokenization mechanism.
+
+**How does your architecture let you support each new provider without changing `ContextManager`?**
+
+The `TokenCounter` interface defines the contract for `count`. Each new tokenizer can implement `count` with the same signature, and `ContextManager` can continue accepting any implementation of `TokenCounter` without modification.
+
+#### 3. Model-aware tokenization
+
+**Why does `count` accept `ModelCapabilities` when the current implementations have no use for it?**
+
+**Would the provider name alone be enough? What happens if the agent falls back to a different model?**
+
+A model-aware counter uses `ModelCapabilities.tokenizer_id` to select the tokenizer. Models from the same provider can use different tokenizers, and the same input can produce different token counts depending on the tokenizer.
+
+When the agent falls back to another model, it must count the full input again using the fallback model's `ModelCapabilities`. It then checks the new count against the fallback model's input budget before sending the request.
+
+#### 4. Determinism and test doubles
+
+**Why do we use artificial counters in unit tests?**
+
+A test double such as `FixedTokenCounter` returns the value configured by the test. This lets us verify that `measure_input` returns the count produced by the counter it receives and simulate counts just below, at, or above `max_input_tokens` in budget tests. The tests are reproducible and can run without loading a model's vocabulary.
+
+**What defects could go undetected if we relied exclusively on these counters?**
+
+The test double returns the same number regardless of the text or model it receives. A test can pass even if the application selects the wrong model encoding, counts different text from what it sends, or leaves out fields when formatting the request. Integration tests with the real tokenizer and representative requests help catch these errors.
+
+#### 5. Context composition
+
+| Component | Tokens counted separately |
+| --- | ---: |
+| System prompt | 1,000 |
+| Conversation history | 5,000 |
+| Tool definitions | 2,000 |
+| Tool results | 3,000 |
+
+**Does adding the individual counts guarantee that the full request uses exactly 11,000 input tokens?**
+
+The 11,000 tokens are the subtotal of the components counted separately. When preparing the model input, the provider may add role markers, separators, and structure for tool definitions and results. Tokenization may also change at the boundaries between fragments when they are processed together.
+
+To check whether the request fits the budget, use the provider's count for the full request when available. When counting locally, use the model's tokenizer and approximate the format the model receives. The safety margin helps cover differences between the estimate and actual usage.
+
+#### 6. Failure policy
+
+A real tokenizer fails while counting the tokens in a request. A developer proposes catching the exception and returning zero so the agent can continue.
+
+**Would you accept this proposal? How would it affect the operational safety guarantees established in lesson 1.2?**
+
+Returning zero after a counting failure would let the request pass the budget check without verifying that it fits within the model's context window.
